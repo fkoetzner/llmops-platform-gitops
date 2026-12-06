@@ -1,0 +1,60 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: infisical-server
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: default
+  source:
+    repoURL: https://dl.cloudsmith.io/public/infisical/helm-charts/helm/charts/
+    chart: infisical-standalone
+    targetRevision: "1.12.13"
+    helm:
+      valuesObject:
+        infisical:
+          enabled: true
+          rolloutOnEveryRender: false
+          kubeSecretRef: infisical-secrets
+          service:
+            type: ClusterIP
+          extraEnv:
+            - name: DB_CONNECTION_URI
+              valueFrom:
+                secretKeyRef:
+                  name: infisical-secrets
+                  key: DB_CONNECTION_URI
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: infisical-secrets
+                  key: REDIS_URL
+        ingress:
+          enabled: true
+          ingressClassName: traefik
+          hostName: infisical.localhost
+          nginx:
+            enabled: false
+        postgresql:
+          enabled: true
+          fullnameOverride: "postgresql"
+          auth:
+            username: infisical
+            database: infisical
+            existingSecret: infisical-secrets
+        redis:
+          enabled: true
+          fullnameOverride: "redis"
+          usePassword: true
+          auth:
+            existingSecret: infisical-secrets
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: infisical
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
