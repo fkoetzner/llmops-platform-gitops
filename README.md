@@ -73,6 +73,7 @@ llmops-platform-gitops/
 │   └── k3d-local/                    # ArgoCD Application manifests (ordered via Sync Waves)
 │       ├── 00-argocd-ingress.yaml
 │       └── 01-infisical-server.yaml
+|       └── 02-infisical-operator.yaml
 └── infrastructure/
     ├── argocd/                       # ArgoCD Traefik Ingress
     └── k3d/
@@ -87,38 +88,46 @@ llmops-platform-gitops/
 * [Docker](https://docker.com)
 * [k3d](https://k3d.io) (`v5.6+`)
 * [kubectl](https://kubernetes.io)
+* [jq](https://github.io) (for automated Infisical API bootstrapping)
 
-### 1. Spin up the Kubernetes Cluster
+### 1. Configure Environment (Optional)
+Copy the example environment file to customize your initial Infisical admin credentials or pre-seed Modal/LLM API keys:
+```bash
+cp .env.example .env
+```
+*(If skipped, sensible local defaults and auto-generated keys will be used.)*
+
+### 2. Spin up the Kubernetes Cluster
 ```bash
 make up
 ```
 
-### 2. Bootstrap ArgoCD & Platform Services
-Installs ArgoCD, generates idempotent bootstrap secrets for Infisical's backing stores, and applies `bootstrap/root-app.yaml`:
+### 3. Bootstrap ArgoCD, GitOps & Infisical
+Installs ArgoCD, applies `bootstrap/root-app.yaml`, and automatically provisions the Infisical admin user, `llmops` project, initial secrets, and Kubernetes Machine Identity (`universal-auth`):
 ```bash
 make bootstrap
 ```
 
-### 3. Access the Dashboards
+### 4. Access the Dashboards
 
 | Service | Local URL | Credentials |
 | :--- | :--- | :--- |
 | **ArgoCD UI** | `http://argocd.localhost:8080` | User: `admin` / Password via `make argocd-pw` |
-| **Infisical UI** | `http://infisical.localhost:8080` | Create your local admin account on first visit |
+| **Infisical UI** | `http://infisical.localhost:8080` | Configured in `.env` (Default: `admin@llmops.local` / `SuperSecretAdmin123!`) |
 
-### 4. Tear Down
+### 5. Tear Down
 ```bash
 make down
 ```
 
 ---
 
-## 🗺️ Roadmap
+## 🗺️  Roadmap
 
 - [x] **Phase 1:** Reproducible `k3d` cluster + `Makefile` automation
 - [x] **Phase 2:** ArgoCD `App of Apps` with Sync Waves & Traefik Ingress
-- [x] **Phase 3:** Self-hosted Infisical Server (PostgreSQL + Redis)
-- [ ] **Phase 4:** Infisical Kubernetes Secrets Operator & `InfisicalSecret` CRDs
-- [ ] **Phase 5:** LiteLLM Gateway + Redis Semantic Caching & Open WebUI
+- [x] **Phase 3:** Self-hosted Infisical Server (PostgreSQL + Redis) + Automated API Bootstrapping
+- [x] **Phase 4:** Infisical Kubernetes Secrets Operator (`universal-auth`)
+- [ ] **Phase 5:** `InfisicalSecret` CRDs, LiteLLM Gateway + Redis Semantic Caching & Open WebUI
 - [ ] **Phase 6:** Modal (`vLLM`) serverless GPU backend + Prometheus/Grafana observability
 
