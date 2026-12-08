@@ -6,10 +6,6 @@ K3D_CONFIG := infrastructure/k3d/k3d-config.yaml
 ARGOCD_NS := argocd
 INFISICAL_NS := infisical
 
-# Liest automatisch die Git-URL des aktuellen Repos aus & wandelt SSH in HTTPS um
-GIT_REPO_URL ?= $(shell git config --get remote.origin.url | sed -E 's|^git@([^:]+):|https://\1/|; s|\.git$$||').git
-GIT_REVISION ?= main
-
 # Infisical Bootstrap Defaults (werden durch .env überschrieben, falls gesetzt)
 INFISICAL_URL ?= http://infisical.localhost:8080
 INFISICAL_ADMIN_EMAIL ?= admin@llmops.local
@@ -83,60 +79,82 @@ init-infisical: ## Bootstrapt Infisical (Admin, Projekt, Keys & K8s Machine Iden
 	fi
 
 	@echo "6. Erstelle Admin-User & Organisation in Infisical..."
-	@BOOTSTRAP_RES=$$(curl -sf -X POST "$(INFISICAL_URL)/api/v1/admin/bootstrap" \
+	@set -e; \
+	BOOT_RES=$$(curl -s -X POST "$(INFISICAL_URL)/api/v1/admin/bootstrap" \
 		-H "Content-Type: application/json" \
-		-d '{ \
-			"email": "$(INFISICAL_ADMIN_EMAIL)", \
-			"password": "$(INFISICAL_ADMIN_PASSWORD)", \
-			"organization": "$(INFISICAL_ORG_NAME)" \
-		}'); \
-	TOKEN=$$(echo "$$BOOTSTRAP_RES" | jq -r '.identity.credentials.token'); \
-	ORG_ID=$$(echo "$$BOOTSTRAP_RES" | jq -r '.organization.id'); \
+		-d '{"email":"$(INFISICAL_ADMIN_EMAIL)","password":"$(INFISICAL_ADMIN_PASSWORD)","organization":"$(INFISICAL_ORG_NAME)"}'); \
+	LOGIN_RES=$$(curl -s -X POST "$(INFISICAL_URL)/api/v3/auth/login" \
+		-H "Content-Type: application/json" \
+		-d '{"email":"$(INFISICAL_ADMIN_EMAIL)","password":"$(INFISICAL_ADMIN_PASSWORD)"}'); \
+	RAW_TOKEN=$$(echo "$$LOGIN_RES" | jq -r '.accessToken // empty'); \
+	if [ -z "$$RAW_TOKEN" ]; then \
+		echo "❌ Login fehlgeschlagen! BOOT_RES=$$BOOT_RES | LOGIN_RES=$$LOGIN_RES"; exit 1; \
+	fi; \
+	ORG_ID=$$(curl -sf "$(INFISICAL_URL)/api/v1/organization" \
+		-H "Authorization: Bearer $$RAW_TOKEN" | jq -r '.organizations[0].id'); \
+	ORG_TOKEN=$$(curl -sf -X POST "$(INFISICAL_URL)/api/v3/auth/select-organization" \
+		-H "Authorization: Bearer $$RAW_TOKEN" \
+		-H "Content-Type: application/json" \
+		-d "{\"organizationId\":\"$$ORG_ID\"}" | jq -r '.token'); \
 	\
 	echo "7. Erstelle Projekt '$(INFISICAL_PROJECT_NAME)'..."; \
 	PROJ_RES=$$(curl -sf -X POST "$(INFISICAL_URL)/api/v1/projects" \
-		-H "Authorization: Bearer $$TOKEN" \
+		-H "Authorization: Bearer $$ORG_TOKEN" \
 		-H "Content-Type: application/json" \
-		-d "{\"projectName\": \"$(INFISICAL_PROJECT_NAME)\", \"slug\": \"$(INFISICAL_PROJECT_NAME)\", \"type\": \"secret-manager\"}"); \
+		-d '{"projectName":"$(INFISICAL_PROJECT_NAME)","slug":"$(INFISICAL_PROJECT_NAME)","type":"secret-manager"}'); \
 	PROJ_ID=$$(echo "$$PROJ_RES" | jq -r '.project.id'); \
 	\
 	echo "8. Lege initiale Keys (Secrets) an..."; \
-	LITELLM_KEY="sk-$$(openssl rand -hex 16)"; \
+	LITELLM_KEY="$${LITELLM_MASTER_KEY:-sk-$$(openssl rand -hex 16)}"; \
 	for SECRET in \
+		"LITELLM_MASTER_KEY=$$LITELLM_KEY" \
+		"MODAL_API_KEY=$${MODAL_API_KEY:-placeholder-vllm-key}" \
 		"MODAL_TOKEN_ID=$${MODAL_TOKEN_ID:-placeholder-id}" \
 		"MODAL_TOKEN_SECRET=$${MODAL_TOKEN_SECRET:-placeholder-secret}" \
 		"MODAL_VLLM_ENDPOINT=$${MODAL_VLLM_ENDPOINT:-http://modal.run}"; do \
 		KEY="$${SECRET%%=*}"; \
 		VAL="$${SECRET#*=}"; \
 		curl -sf -X POST "$(INFISICAL_URL)/api/v3/secrets/raw/$$KEY" \
-			-H "Authorization: Bearer $$TOKEN" \
+			-H "Authorization: Bearer $$ORG_TOKEN" \
 			-H "Content-Type: application/json" \
-			-d "{\"workspaceId\": \"$$PROJ_ID\", \"environment\": \"dev\", \"secretValue\": \"$$VAL\", \"type\": \"shared\"}" >/dev/null; \
+			-d "{\"workspaceId\":\"$$PROJ_ID\",\"environment\":\"dev\",\"secretValue\":\"$$VAL\",\"type\":\"shared\"}" >/dev/null; \
 	done; \
 	\
 	echo "9. Erstelle Machine Identity (Universal Auth) für K8s Operator..."; \
-	ID_RES=$$(curl -sf -X POST "$(INFISICAL_URL)/api/v1/identities" \
-		-H "Authorization: Bearer $$TOKEN" \
+	ID_RES=$$(curl -s -X POST "$(INFISICAL_URL)/api/v1/identities" \
+		-H "Authorization: Bearer $$ORG_TOKEN" \
 		-H "Content-Type: application/json" \
-		-d "{\"name\": \"k8s-operator\", \"organizationId\": \"$$ORG_ID\", \"role\": \"admin\"}"); \
-	IDENTITY_ID=$$(echo "$$ID_RES" | jq -r '.identity.id'); \
+		-d "{\"name\":\"k8s-operator\",\"organizationId\":\"$$ORG_ID\",\"role\":\"admin\"}"); \
+	IDENTITY_ID=$$(echo "$$ID_RES" | jq -r '.identity.id // empty'); \
+	if [ -z "$$IDENTITY_ID" ]; then \
+		IDENTITY_ID=$$(curl -sf "$(INFISICAL_URL)/api/v2/organizations/$$ORG_ID/identity-memberships" \
+			-H "Authorization: Bearer $$ORG_TOKEN" | jq -r '.identityMemberships[] | select(.identity.name=="k8s-operator") | .identity.id' | head -n 1); \
+	fi; \
 	\
-	AUTH_RES=$$(curl -sf -X POST "$(INFISICAL_URL)/api/v1/auth/universal-auth/identities/$$IDENTITY_ID" \
-		-H "Authorization: Bearer $$TOKEN" \
+	AUTH_RES=$$(curl -s -X POST "$(INFISICAL_URL)/api/v1/auth/universal-auth/identities/$$IDENTITY_ID" \
+		-H "Authorization: Bearer $$ORG_TOKEN" \
 		-H "Content-Type: application/json" \
 		-d '{}'); \
-	CLIENT_ID=$$(echo "$$AUTH_RES" | jq -r '.identityUniversalAuth.clientId'); \
+	CLIENT_ID=$$(echo "$$AUTH_RES" | jq -r '.identityUniversalAuth.clientId // empty'); \
+	if [ -z "$$CLIENT_ID" ]; then \
+		CLIENT_ID=$$(curl -sf "$(INFISICAL_URL)/api/v1/auth/universal-auth/identities/$$IDENTITY_ID" \
+			-H "Authorization: Bearer $$ORG_TOKEN" | jq -r '.identityUniversalAuth.clientId'); \
+	fi; \
 	\
 	SECRET_RES=$$(curl -sf -X POST "$(INFISICAL_URL)/api/v1/auth/universal-auth/identities/$$IDENTITY_ID/client-secrets" \
-		-H "Authorization: Bearer $$TOKEN" \
+		-H "Authorization: Bearer $$ORG_TOKEN" \
 		-H "Content-Type: application/json" \
-		-d '{"description": "k3d-local"}'); \
+		-d '{"description":"k3d-local"}'); \
 	CLIENT_SECRET=$$(echo "$$SECRET_RES" | jq -r '.clientSecret'); \
 	\
-	curl -sf -X POST "$(INFISICAL_URL)/api/v1/workspace/$$PROJ_ID/memberships/identities/$$IDENTITY_ID" \
-		-H "Authorization: Bearer $$TOKEN" \
+	if [ -z "$$CLIENT_ID" ] || [ "$$CLIENT_ID" = "null" ] || [ -z "$$CLIENT_SECRET" ] || [ "$$CLIENT_SECRET" = "null" ]; then \
+		echo "❌ Fehler: CLIENT_ID oder CLIENT_SECRET ist leer! (ORG_ID=$$ORG_ID, IDENTITY_ID=$$IDENTITY_ID, ID_RES=$$ID_RES)"; exit 1; \
+	fi; \
+	\
+	curl -sf -X POST "$(INFISICAL_URL)/api/v1/projects/$$PROJ_ID/memberships/identities/$$IDENTITY_ID" \
+		-H "Authorization: Bearer $$ORG_TOKEN" \
 		-H "Content-Type: application/json" \
-		-d '{"role": "admin"}' >/dev/null; \
+		-d '{"role":"admin"}' >/dev/null; \
 	\
 	kubectl create secret generic infisical-universal-auth \
 		-n $(INFISICAL_NS) \
@@ -145,6 +163,7 @@ init-infisical: ## Bootstrapt Infisical (Admin, Projekt, Keys & K8s Machine Iden
 		--dry-run=client -o yaml | kubectl apply -f -; \
 	\
 	echo "--> Infisical bereit! Login: $(INFISICAL_ADMIN_EMAIL) / $(INFISICAL_ADMIN_PASSWORD)"
+
 
 argocd-pw: ## Gibt das initiale ArgoCD Admin-Passwort aus
 	@echo "\nArgoCD Admin Passwort:"

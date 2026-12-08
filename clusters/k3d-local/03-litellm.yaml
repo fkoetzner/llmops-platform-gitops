@@ -1,0 +1,35 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: litellm
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  project: default
+  sources:
+    - repoURL: ghcr.io/berriai
+      chart: litellm-helm
+      targetRevision: "*"
+      helm:
+        releaseName: litellm
+        valueFiles:
+          - $values/apps/litellm/values.yaml
+    - repoURL: https://github.com/fkoetzner/llmops-platform-gitops.git
+      targetRevision: main
+      ref: values
+    - repoURL: https://github.com/fkoetzner/llmops-platform-gitops.git
+      targetRevision: main
+      path: apps/litellm
+      directory:
+        exclude: "values.yaml"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: litellm
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+

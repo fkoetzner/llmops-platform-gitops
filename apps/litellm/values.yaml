@@ -1,0 +1,19 @@
+environmentSecrets:
+  - litellm-secrets
+
+db:
+  deployStandalone: true
+
+migrationJob:
+  enabled: false
+
+proxy_config:
+  model_list:
+    - model_name: modal-vllm
+      litellm_params:
+        model: openai/default
+        api_base: os.environ/MODAL_VLLM_ENDPOINT
+        api_key: os.environ/MODAL_API_KEY
+  general_settings:
+    master_key: os.environ/LITELLM_MASTER_KEY
+

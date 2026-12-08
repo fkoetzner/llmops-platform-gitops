@@ -67,6 +67,8 @@ graph TD
 ```text
 llmops-platform-gitops/
 ├── Makefile                          # Idempotent cluster & GitOps lifecycle commands
+├── apps/
+│   └── litellm/                      # LiteLLM deployment
 ├── bootstrap/
 │   └── root-app.yaml                 # ArgoCD App of Apps entry point
 ├── clusters/
@@ -74,6 +76,7 @@ llmops-platform-gitops/
 │       ├── 00-argocd-ingress.yaml
 │       └── 01-infisical-server.yaml
 |       └── 02-infisical-operator.yaml
+│       └── 03-litellm.yaml
 └── infrastructure/
     ├── argocd/                       # ArgoCD Traefik Ingress
     └── k3d/
@@ -114,6 +117,7 @@ make bootstrap
 | :--- | :--- | :--- |
 | **ArgoCD UI** | `http://argocd.localhost:8080` | User: `admin` / Password via `make argocd-pw` |
 | **Infisical UI** | `http://infisical.localhost:8080` | Configured in `.env` (Default: `admin@llmops.local` / `SuperSecretAdmin123!`) |
+| **LiteLLM Proxy** | `http://litellm.localhost:8080` | Master Key: `LITELLM_MASTER_KEY` in Infisical (`llmops` / `dev`) |
 
 ### 5. Tear Down
 ```bash
@@ -128,6 +132,6 @@ make down
 - [x] **Phase 2:** ArgoCD `App of Apps` with Sync Waves & Traefik Ingress
 - [x] **Phase 3:** Self-hosted Infisical Server (PostgreSQL + Redis) + Automated API Bootstrapping
 - [x] **Phase 4:** Infisical Kubernetes Secrets Operator (`universal-auth`)
-- [ ] **Phase 5:** `InfisicalSecret` CRDs, LiteLLM Gateway + Redis Semantic Caching & Open WebUI
+- [ ] **Phase 5:** `InfisicalSecret` CRDs & LiteLLM Gateway *(done)*, Redis Semantic Caching & Open WebUI *(next)*
 - [ ] **Phase 6:** Modal (`vLLM`) serverless GPU backend + Prometheus/Grafana observability
 
